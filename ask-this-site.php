@@ -1,0 +1,127 @@
+<?php
+/**
+ * Plugin Name: Ask This Site
+ * Description: An AI chat assistant that answers visitor questions from your own posts and pages, using the Claude API, with a monthly spending cap.
+ * Version: 0.1.0
+ * Requires at least: 6.0
+ * Requires PHP: 7.4
+ * Author: Aaron Smith
+ * License: GPL-2.0-or-later
+ * Text Domain: ask-this-site
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+// Models the settings page offers, with prices in dollars per million tokens.
+function ats_models() {
+	return array(
+		'claude-opus-5-5'  => array( 'label' => 'Claude Opus 5.5 (best answers)', 'input' => 4.00, 'output' => 20.00 ),
+		'claude-haiku-5-5' => array( 'label' => 'Claude Haiku 5.5 (lowest cost)', 'input' => 0.10, 'output' => 0.50 ),
+	);
+}
+
+function ats_get_settings() {
+	$defaults = array(
+		'api_key'     => '',
+		'model'       => 'claude-opus-5-5',
+		'monthly_cap' => 5,
+	);
+	return wp_parse_args( get_option( 'ats_settings', array() ), $defaults );
+}
+
+// A key in wp-config.php wins over the one saved in settings.
+function ats_api_key() {
+	if ( defined( 'ATS_API_KEY' ) && ATS_API_KEY ) {
+		return ATS_API_KEY;
+	}
+	$settings = ats_get_settings();
+	return $settings['api_key'];
+}
+
+add_action( 'admin_menu', 'ats_add_settings_page' );
+function ats_add_settings_page() {
+	add_options_page( 'Ask This Site', 'Ask This Site', 'manage_options', 'ask-this-site', 'ats_render_settings_page' );
+}
+
+add_action( 'admin_init', 'ats_register_settings' );
+function ats_register_settings() {
+	register_setting( 'ats_settings_group', 'ats_settings', array( 'sanitize_callback' => 'ats_sanitize_settings' ) );
+}
+
+function ats_sanitize_settings( $input ) {
+	$old    = ats_get_settings();
+	$models = ats_models();
+	$clean  = array();
+
+	// A blank key field keeps the saved key, so the key never gets printed back into the page.
+	$key = isset( $input['api_key'] ) ? trim( sanitize_text_field( $input['api_key'] ) ) : '';
+	if ( ! empty( $input['remove_key'] ) ) {
+		$clean['api_key'] = '';
+	} else {
+		$clean['api_key'] = '' === $key ? $old['api_key'] : $key;
+	}
+
+	$clean['model'] = ( isset( $input['model'] ) && isset( $models[ $input['model'] ] ) ) ? $input['model'] : 'claude-opus-5-5';
+
+	$cap                  = isset( $input['monthly_cap'] ) ? (float) $input['monthly_cap'] : 5;
+	$clean['monthly_cap'] = max( 0, round( $cap, 2 ) );
+
+	return $clean;
+}
+
+function ats_render_settings_page() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$settings   = ats_get_settings();
+	$key_in_cfg = defined( 'ATS_API_KEY' ) && ATS_API_KEY;
+	?>
+	<div class="wrap">
+		<h1>Ask This Site</h1>
+
+		<?php if ( '' === ats_api_key() ) : ?>
+			<div class="notice notice-info"><p>No API key yet, so the chat runs in demo mode. It shows the matching pages without calling Claude.</p></div>
+		<?php endif; ?>
+
+		<form method="post" action="options.php">
+			<?php settings_fields( 'ats_settings_group' ); ?>
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><label for="ats_api_key">Claude API key</label></th>
+					<td>
+						<?php if ( $key_in_cfg ) : ?>
+							<p>Set in wp-config.php.</p>
+						<?php else : ?>
+							<input type="password" id="ats_api_key" name="ats_settings[api_key]" value="" class="regular-text" autocomplete="off" placeholder="<?php echo $settings['api_key'] ? 'Saved. Leave blank to keep it.' : ''; ?>">
+							<?php if ( $settings['api_key'] ) : ?>
+								<p><label><input type="checkbox" name="ats_settings[remove_key]" value="1"> Remove the saved key</label></p>
+							<?php endif; ?>
+							<p class="description">Or add <code>define( 'ATS_API_KEY', 'your-key' );</code> to wp-config.php to keep it out of the database.</p>
+						<?php endif; ?>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="ats_model">Model</label></th>
+					<td>
+						<select id="ats_model" name="ats_settings[model]">
+							<?php foreach ( ats_models() as $id => $model ) : ?>
+								<option value="<?php echo esc_attr( $id ); ?>" <?php selected( $settings['model'], $id ); ?>><?php echo esc_html( $model['label'] ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="ats_monthly_cap">Monthly spending cap (USD)</label></th>
+					<td>
+						<input type="number" id="ats_monthly_cap" name="ats_settings[monthly_cap]" value="<?php echo esc_attr( $settings['monthly_cap'] ); ?>" min="0" step="0.01" class="small-text">
+						<p class="description">Once this is reached, the chat stops calling Claude until next month. 0 turns AI answers off.</p>
+					</td>
+				</tr>
+			</table>
+			<?php submit_button(); ?>
+		</form>
+	</div>
+	<?php
+}
