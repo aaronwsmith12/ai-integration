@@ -1,0 +1,125 @@
+/* Ask This Site chat box.
+   Colors are variables, so a theme can override them, e.g.
+   .ats-chat { --ats-accent: #b5121b; } */
+.ats-chat {
+	--ats-accent: #1e5bd8;
+	--ats-accent-text: #fff;
+	--ats-border: #d0d4da;
+	--ats-bg: #fff;
+	--ats-text: #1d2327;
+	--ats-bubble-bg: #f2f4f7;
+	box-sizing: border-box;
+	max-width: 640px;
+	margin: 1.5em 0;
+	padding: 1em;
+	border: 1px solid var(--ats-border);
+	border-radius: 8px;
+	background: var(--ats-bg);
+	color: var(--ats-text);
+	font: inherit;
+}
+
+.ats-chat *,
+.ats-chat *::before,
+.ats-chat *::after {
+	box-sizing: inherit;
+}
+
+.ats-chat__title {
+	margin: 0 0 0.75em;
+	font-size: 1.25em;
+}
+
+/* The message list. Hidden until the first question. */
+.ats-chat__log {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5em;
+	max-height: 360px;
+	overflow-y: auto;
+	margin-bottom: 0.75em;
+}
+
+.ats-chat__log:empty {
+	display: none;
+}
+
+.ats-msg {
+	max-width: 85%;
+	padding: 0.6em 0.8em;
+	border-radius: 8px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.ats-msg--user {
+	align-self: flex-end;
+	background: var(--ats-accent);
+	color: var(--ats-accent-text);
+}
+
+.ats-msg--bot {
+	align-self: flex-start;
+	background: var(--ats-bubble-bg);
+}
+
+.ats-msg--error {
+	background: #fcf0f1;
+	color: #8a2424;
+}
+
+.ats-msg__sources {
+	margin: 0.5em 0 0;
+	padding-left: 1.2em;
+	font-size: 0.9em;
+}
+
+.ats-chat__form {
+	display: flex;
+	gap: 0.5em;
+}
+
+.ats-chat__input {
+	flex: 1;
+	min-width: 0;
+	padding: 0.6em 0.75em;
+	border: 1px solid var(--ats-border);
+	border-radius: 6px;
+	background: #fff;
+	color: var(--ats-text);
+	font: inherit;
+}
+
+.ats-chat__send {
+	padding: 0.6em 1.1em;
+	border: 0;
+	border-radius: 6px;
+	background: var(--ats-accent);
+	color: var(--ats-accent-text);
+	font: inherit;
+	cursor: pointer;
+}
+
+.ats-chat__send:disabled {
+	opacity: 0.6;
+	cursor: wait;
+}
+
+.ats-chat__input:focus-visible,
+.ats-chat__send:focus-visible {
+	outline: 2px solid var(--ats-accent);
+	outline-offset: 2px;
+}
+
+/* Hidden on screen, still read by screen readers. */
+.ats-visually-hidden {
+	position: absolute !important;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
