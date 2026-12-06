@@ -125,3 +125,46 @@ function ats_render_settings_page() {
 	</div>
 	<?php
 }
+
+
+// The chat box's CSS and JS live in assets/. They're only loaded on pages that show the chat.
+add_action( 'wp_enqueue_scripts', 'ats_register_assets' );
+function ats_register_assets() {
+	$url = plugin_dir_url( __FILE__ ) . 'assets/';
+	wp_register_style( 'ats-chat', $url . 'chat.css', array(), '0.1.0' );
+	wp_register_script( 'ats-chat', $url . 'chat.js', array(), '0.1.0', true );
+}
+
+// [ask_this_site] shows the chat box. Works in any theme, page builder or widget area.
+// Optional: [ask_this_site title="Questions?" placeholder="Ask about our services"]
+add_shortcode( 'ask_this_site', 'ats_render_chat' );
+function ats_render_chat( $atts ) {
+	$atts = shortcode_atts(
+		array(
+			'title'       => 'Ask a question',
+			'placeholder' => 'Type your question here',
+		),
+		$atts,
+		'ask_this_site'
+	);
+
+	wp_enqueue_style( 'ats-chat' );
+	wp_enqueue_script( 'ats-chat' );
+
+	// A unique id per box, so two chat boxes on one page don't clash.
+	$id = wp_unique_id( 'ats-chat-' );
+
+	ob_start();
+	?>
+	<div class="ats-chat" id="<?php echo esc_attr( $id ); ?>">
+		<h2 class="ats-chat__title" id="<?php echo esc_attr( $id ); ?>-title"><?php echo esc_html( $atts['title'] ); ?></h2>
+		<div class="ats-chat__log" role="log" aria-live="polite" aria-labelledby="<?php echo esc_attr( $id ); ?>-title"></div>
+		<form class="ats-chat__form">
+			<label class="ats-visually-hidden" for="<?php echo esc_attr( $id ); ?>-input">Your question</label>
+			<input type="text" id="<?php echo esc_attr( $id ); ?>-input" class="ats-chat__input" name="question" maxlength="300" placeholder="<?php echo esc_attr( $atts['placeholder'] ); ?>" autocomplete="off" required>
+			<button type="submit" class="ats-chat__send">Ask</button>
+		</form>
+	</div>
+	<?php
+	return ob_get_clean();
+}
