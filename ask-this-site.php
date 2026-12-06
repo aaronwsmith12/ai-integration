@@ -168,3 +168,60 @@ function ats_render_chat( $atts ) {
 	<?php
 	return ob_get_clean();
 }
+
+
+// POST /wp-json/ask-this-site/v1/ask with { "question": "..." }
+add_action( 'rest_api_init', 'ats_register_routes' );
+function ats_register_routes() {
+	register_rest_route(
+		'ask-this-site/v1',
+		'/ask',
+		array(
+			'methods'             => 'POST',
+			'callback'            => 'ats_handle_question',
+			// Public on purpose, because visitors aren't logged in. The rate limit and the monthly cap protect it.
+			'permission_callback' => '__return_true',
+			'args'                => array(
+				'question' => array(
+					'type'              => 'string',
+					'required'          => true,
+					'sanitize_callback' => 'sanitize_text_field',
+					'validate_callback' => function ( $value ) {
+						$length = mb_strlen( trim( (string) $value ) );
+						return $length >= 3 && $length <= 300;
+					},
+				),
+			),
+		)
+	);
+}
+
+// Up to 10 questions per visitor in 10 minutes. The IP is hashed, so no raw IPs are stored.
+function ats_rate_limited() {
+	$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	$key   = 'ats_rl_' . md5( $ip );
+	$count = (int) get_transient( $key );
+
+	if ( $count >= 10 ) {
+		return true;
+	}
+	set_transient( $key, $count + 1, 10 * MINUTE_IN_SECONDS );
+	return false;
+}
+
+function ats_handle_question( WP_REST_Request $request ) {
+	if ( ats_rate_limited() ) {
+		return new WP_Error( 'ats_rate_limited', 'Too many questions. Please wait a few minutes and try again.', array( 'status' => 429 ) );
+	}
+
+	$question = $request->get_param( 'question' );
+
+	// Placeholder until the search and Claude steps. It proves the route works.
+	return rest_ensure_response(
+		array(
+			'answer'  => 'You asked: ' . $question,
+			'sources' => array(),
+			'mode'    => 'test',
+		)
+	);
+}
