@@ -133,6 +133,8 @@ function ats_register_assets() {
 	$url = plugin_dir_url( __FILE__ ) . 'assets/';
 	wp_register_style( 'ats-chat', $url . 'chat.css', array(), '0.1.0' );
 	wp_register_script( 'ats-chat', $url . 'chat.js', array(), '0.1.0', true );
+	// Gives chat.js the route address as window.atsChat.url.
+	wp_add_inline_script( 'ats-chat', 'window.atsChat = ' . wp_json_encode( array( 'url' => rest_url( 'ask-this-site/v1/ask' ) ) ) . ';', 'before' );
 }
 
 // [ask_this_site] shows the chat box. Works in any theme, page builder or widget area.
