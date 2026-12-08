@@ -259,6 +259,74 @@ function ats_search_content( $question ) {
 	return $results;
 }
 
+// Sends the question and the matching pages to Claude. Returns the answer text, or a WP_Error.
+function ats_ask_claude( $question, $matches ) {
+	$settings = ats_get_settings();
+	$model    = $settings['model'];
+
+	$pages = '';
+	foreach ( $matches as $match ) {
+		$pages .= "<page>\n<title>{$match['title']}</title>\n{$match['text']}\n</page>\n";
+	}
+
+	$headers = array(
+		'content-type'      => 'application/json',
+		'x-api-key'         => ats_api_key(),
+		'anthropic-version' => '2026-10-21',
+	);
+	$body    = array(
+		'model'         => $model,
+		'max_tokens'    => 4000, // Includes Claude's thinking, so leave room.
+		'output_config' => array( 'effort' => 'low' ),
+		'system'        => 'You answer questions from visitors to a website. Use only the pages given to you. If they do not contain the answer, say you could not find it on this site. Answer in a few short sentences of plain text, with no markdown.',
+		'messages'      => array(
+			array( 'role' => 'user', 'content' => $pages . "\nQuestion: " . $question ),
+		),
+	);
+
+	// If Opus declines a question, Anthropic retries it on another model. Haiku has no such option.
+	if ( 'claude-opus-5-5' === $model ) {
+		$headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+		$body['fallbacks']         = 'default';
+	}
+
+	$response = wp_remote_post(
+		'https://api.anthropic.com/v1/messages',
+		array(
+			'timeout' => 60, // WordPress gives up after 5 seconds otherwise.
+			'headers' => $headers,
+			'body'    => wp_json_encode( $body ),
+		)
+	);
+
+	// Visitors get a plain message. The real reason goes to the error log.
+	$failed = new WP_Error( 'ats_api_error', 'The assistant is unavailable right now. Please try again later.', array( 'status' => 502 ) );
+
+	if ( is_wp_error( $response ) ) {
+		error_log( 'Ask This Site: ' . $response->get_error_message() );
+		return $failed;
+	}
+	$code = wp_remote_retrieve_response_code( $response );
+	$data = json_decode( wp_remote_retrieve_body( $response ), true );
+	if ( 200 !== $code || ! is_array( $data ) ) {
+		error_log( 'Ask This Site: API error ' . $code . ' ' . ( $data['error']['message'] ?? '' ) );
+		return $failed;
+	}
+
+	// A refusal still comes back as a success, so check it before reading the text.
+	if ( 'refusal' === ( $data['stop_reason'] ?? '' ) ) {
+		return "I can't help with that question.";
+	}
+
+	$answer = '';
+	foreach ( $data['content'] as $block ) {
+		if ( 'text' === $block['type'] ) {
+			$answer .= $block['text'];
+		}
+	}
+	return '' === trim( $answer ) ? $failed : trim( $answer );
+}
+
 function ats_handle_question( WP_REST_Request $request ) {
 	if ( ats_rate_limited() ) {
 		return new WP_Error( 'ats_rate_limited', 'Too many questions. Please wait a few minutes and try again.', array( 'status' => 429 ) );
@@ -272,12 +340,22 @@ function ats_handle_question( WP_REST_Request $request ) {
 		$sources[] = array( 'title' => $match['title'], 'url' => $match['url'] );
 	}
 
-	// Placeholder answer until the Claude step.
+	if ( empty( $matches ) ) {
+		$answer = "I couldn't find anything about that on this site."; // No call, no cost.
+	} elseif ( '' === ats_api_key() ) {
+		$answer = 'Matching pages found: ' . count( $matches ); // Demo mode comes later.
+	} else {
+		$answer = ats_ask_claude( $question, $matches );
+		if ( is_wp_error( $answer ) ) {
+			return $answer;
+		}
+	}
+
 	return rest_ensure_response(
 		array(
-			'answer'  => 'Matching pages found: ' . count( $matches ),
+			'answer'  => $answer,
 			'sources' => $sources,
-			'mode'    => 'test',
+			'mode'    => ats_api_key() ? 'ai' : 'test',
 		)
 	);
 }
