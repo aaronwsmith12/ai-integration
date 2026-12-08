@@ -211,6 +211,54 @@ function ats_rate_limited() {
 	return false;
 }
 
+// Finds up to 4 published posts and pages that share words with the question.
+function ats_search_content( $question ) {
+	// Common words that would match almost any page.
+	$skip  = array( 'the', 'and', 'are', 'you', 'your', 'for', 'can', 'does', 'what', 'when', 'where', 'how', 'with', 'have', 'this', 'that', 'there', 'any' );
+	$words = preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( $question ), -1, PREG_SPLIT_NO_EMPTY );
+	$score = array(); // Post ID => how many of the words it matched.
+
+	foreach ( array_unique( $words ) as $word ) {
+		if ( mb_strlen( $word ) < 3 || in_array( $word, $skip, true ) ) {
+			continue;
+		}
+		if ( mb_strlen( $word ) > 3 ) {
+			$word = rtrim( $word, 's' ); // So "sundays" also finds "Sunday".
+		}
+		$ids = get_posts(
+			array(
+				'post_type'    => array( 'post', 'page' ),
+				'post_status'  => 'publish',
+				'has_password' => false,
+				's'            => $word,
+				'numberposts'  => 20,
+				'fields'       => 'ids',
+			)
+		);
+		foreach ( $ids as $id ) {
+			$score[ $id ] = isset( $score[ $id ] ) ? $score[ $id ] + 1 : 1;
+		}
+	}
+	arsort( $score ); // Best matches first.
+
+	$results = array();
+	foreach ( array_keys( $score ) as $id ) {
+		$text = wp_strip_all_tags( strip_shortcodes( get_post_field( 'post_content', $id ) ) );
+		if ( '' === trim( $text ) ) {
+			continue; // Skips pages like the chat page, which is only a shortcode.
+		}
+		$results[] = array(
+			'title' => html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' ),
+			'url'   => get_permalink( $id ),
+			'text'  => wp_trim_words( $text, 300 ), // Keeps the Claude call cheap later.
+		);
+		if ( count( $results ) >= 4 ) {
+			break;
+		}
+	}
+	return $results;
+}
+
 function ats_handle_question( WP_REST_Request $request ) {
 	if ( ats_rate_limited() ) {
 		return new WP_Error( 'ats_rate_limited', 'Too many questions. Please wait a few minutes and try again.', array( 'status' => 429 ) );
@@ -218,11 +266,17 @@ function ats_handle_question( WP_REST_Request $request ) {
 
 	$question = $request->get_param( 'question' );
 
-	// Placeholder until the search and Claude steps. It proves the route works.
+		$matches = ats_search_content( $question );
+	$sources = array();
+	foreach ( $matches as $match ) {
+		$sources[] = array( 'title' => $match['title'], 'url' => $match['url'] );
+	}
+
+	// Placeholder answer until the Claude step.
 	return rest_ensure_response(
 		array(
-			'answer'  => 'You asked: ' . $question,
-			'sources' => array(),
+			'answer'  => 'Matching pages found: ' . count( $matches ),
+			'sources' => $sources,
 			'mode'    => 'test',
 		)
 	);
