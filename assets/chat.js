@@ -12,6 +12,27 @@ document.querySelectorAll( '.ats-chat' ).forEach( function ( box ) {
 		msg.textContent = text; // textContent shows typed HTML as plain text.
 		log.appendChild( msg );
 		log.scrollTop = log.scrollHeight; // Keep the newest message in view.
+
+        return msg;
+	}
+
+    // Adds a list of page links under a reply. Each source has a title and a url.
+	function addSources( msg, sources ) {
+		if ( ! sources || ! sources.length ) {
+			return;
+		}
+		var list = document.createElement( 'ul' );
+		list.className = 'ats-msg__sources';
+		sources.forEach( function ( source ) {
+			var item = document.createElement( 'li' );
+			var link = document.createElement( 'a' );
+			link.href = source.url;
+			link.textContent = source.title;
+			item.appendChild( link );
+			list.appendChild( item );
+		} );
+		msg.appendChild( list );
+		log.scrollTop = log.scrollHeight;
 	}
 
 	// Pressing Enter and clicking Ask both fire "submit".
@@ -34,7 +55,7 @@ document.querySelectorAll( '.ats-chat' ).forEach( function ( box ) {
 				// response.json() reads the body, then hands it on as "data".
 				return response.json().then( function ( data ) {
 					if ( response.ok ) {
-						addMessage( data.answer, 'bot' );
+						addSources( addMessage( data.answer, 'bot' ), data.sources );
 					} else {
 						addMessage( data.message, 'error' ); // WordPress puts errors in "message".
 					}
