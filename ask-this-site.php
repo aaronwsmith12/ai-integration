@@ -373,7 +373,8 @@ function ats_handle_question( WP_REST_Request $request ) {
 	if ( empty( $matches ) ) {
 		$answer = "I couldn't find anything about that on this site."; // No call, no cost.
 	} elseif ( '' === ats_api_key() ) {
-		$answer = 'Matching pages found: ' . count( $matches ); // Demo mode comes later.
+		// Demo mode: a labeled sample built from the best match, with no API call.
+		$answer = 'Demo answer (no AI yet). From "' . $matches[0]['title'] . '": ' . wp_trim_words( $matches[0]['text'], 30, '…' );
 	} elseif ( ats_month_spend() >= (float) ats_get_settings()['monthly_cap'] ) {
 		$answer = 'AI answers are paused for now. These pages may help.'; // Cap reached, so no call.	
 	} else {
