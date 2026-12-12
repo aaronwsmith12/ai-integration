@@ -27,7 +27,8 @@ function ats_get_settings() {
 		'api_key'     => '',
 		'model'       => 'claude-opus-5-5',
 		'monthly_cap' => 5,
-		'bubble'      => 0,
+		'bubble'          => 0,
+		'allowed_domains' => '',
 	);
 	return wp_parse_args( get_option( 'ats_settings', array() ), $defaults );
 }
@@ -72,7 +73,24 @@ function ats_sanitize_settings( $input ) {
 	// An unchecked box isn't sent at all, so missing means off.
 	$clean['bubble'] = empty( $input['bubble'] ) ? 0 : 1;
 
+	// One domain per line. A pasted full address is cut down to just the domain.
+	$lines                    = preg_split( '/[\s,]+/', sanitize_textarea_field( $input['allowed_domains'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+	$clean['allowed_domains'] = implode( "\n", array_unique( array_filter( array_map( 'ats_host', $lines ) ) ) );
+
 	return $clean;
+}
+
+// "https://Example.com/contact" becomes "example.com". A port is kept, because it's part of the origin.
+function ats_host( $address ) {
+	$address = strtolower( trim( $address ) );
+	if ( false === strpos( $address, '://' ) ) {
+		$address = 'https://' . $address;
+	}
+	$parts = wp_parse_url( $address );
+	if ( empty( $parts['host'] ) ) {
+		return '';
+	}
+	return $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
 }
 
 function ats_render_settings_page() {
@@ -128,6 +146,13 @@ function ats_render_settings_page() {
 					<th scope="row">Floating bubble</th>
 					<td>
 						<label><input type="checkbox" name="ats_settings[bubble]" value="1" <?php checked( $settings['bubble'], 1 ); ?>> Show a chat button in the corner of every page</label>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="ats_allowed_domains">Allowed domains</label></th>
+					<td>
+						<textarea id="ats_allowed_domains" name="ats_settings[allowed_domains]" rows="4" class="regular-text" placeholder="example.com"><?php echo esc_textarea( $settings['allowed_domains'] ); ?></textarea>
+						<p class="description">Other websites that may use this chat, one per line. This site is always allowed.</p>
 					</td>
 				</tr>
 			</table>
@@ -219,8 +244,8 @@ function ats_register_routes() {
 		array(
 			'methods'             => 'POST',
 			'callback'            => 'ats_handle_question',
-			// Public on purpose, because visitors aren't logged in. The rate limit and the monthly cap protect it.
-			'permission_callback' => '__return_true',
+			// Visitors aren't logged in, so this checks which website is asking. The rate limit and monthly cap still apply.
+			'permission_callback' => 'ats_origin_allowed',
 			'args'                => array(
 				'question' => array(
 					'type'              => 'string',
@@ -234,6 +259,23 @@ function ats_register_routes() {
 			),
 		)
 	);
+}
+
+// WordPress lets any website call its REST routes from a browser, so turn away sites that aren't listed.
+// Scripts can send any Origin or none, so this doesn't stop them.
+function ats_origin_allowed() {
+	$origin = get_http_origin();
+	if ( ! $origin ) {
+		return true;
+	}
+	$allowed = array_merge(
+		array( ats_host( home_url() ), ats_host( site_url() ) ),
+		explode( "\n", ats_get_settings()['allowed_domains'] )
+	);
+	if ( in_array( ats_host( $origin ), $allowed, true ) ) {
+		return true;
+	}
+	return new WP_Error( 'ats_origin', 'This website is not allowed to use this chat.', array( 'status' => 403 ) );
 }
 
 // Up to 10 questions per visitor in 10 minutes. The IP is hashed, so no raw IPs are stored.
