@@ -182,6 +182,22 @@ function ats_render_chat( $atts ) {
 	return ob_get_clean();
 }
 
+// The same chat box as a block, for people who don't use shortcodes.
+add_action( 'init', 'ats_register_block' );
+function ats_register_block() {
+	wp_register_script( 'ats-block', plugin_dir_url( __FILE__ ) . 'assets/block.js', array( 'wp-blocks', 'wp-element', 'wp-block-editor' ), '0.1.0', true );
+	register_block_type(
+		'ask-this-site/chat',
+		array(
+			'api_version'           => 3,
+			'editor_script_handles' => array( 'ats-block' ),
+			'render_callback'       => function () {
+				return ats_render_chat( array() );
+			},
+		)
+	);
+}
+
 // A chat button on every page. <details> opens and closes without any JavaScript.
 add_action( 'wp_footer', 'ats_render_bubble' );
 function ats_render_bubble() {
