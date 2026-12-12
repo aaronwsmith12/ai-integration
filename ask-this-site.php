@@ -27,6 +27,7 @@ function ats_get_settings() {
 		'api_key'     => '',
 		'model'       => 'claude-opus-5-5',
 		'monthly_cap' => 5,
+		'bubble'      => 0,
 	);
 	return wp_parse_args( get_option( 'ats_settings', array() ), $defaults );
 }
@@ -67,6 +68,9 @@ function ats_sanitize_settings( $input ) {
 
 	$cap                  = isset( $input['monthly_cap'] ) ? (float) $input['monthly_cap'] : 5;
 	$clean['monthly_cap'] = max( 0, round( $cap, 2 ) );
+
+	// An unchecked box isn't sent at all, so missing means off.
+	$clean['bubble'] = empty( $input['bubble'] ) ? 0 : 1;
 
 	return $clean;
 }
@@ -120,6 +124,12 @@ function ats_render_settings_page() {
 						<p>Spent this month: $<?php echo esc_html( number_format( ats_month_spend(), 4 ) ); ?></p>
 					</td>
 				</tr>
+				<tr>
+					<th scope="row">Floating bubble</th>
+					<td>
+						<label><input type="checkbox" name="ats_settings[bubble]" value="1" <?php checked( $settings['bubble'], 1 ); ?>> Show a chat button in the corner of every page</label>
+					</td>
+				</tr>
 			</table>
 			<?php submit_button(); ?>
 		</form>
@@ -170,6 +180,17 @@ function ats_render_chat( $atts ) {
 	</div>
 	<?php
 	return ob_get_clean();
+}
+
+// A chat button on every page. <details> opens and closes without any JavaScript.
+add_action( 'wp_footer', 'ats_render_bubble' );
+function ats_render_bubble() {
+	if ( ! ats_get_settings()['bubble'] ) {
+		return;
+	}
+	echo '<details class="ats-bubble"><summary class="ats-bubble__button">Ask</summary>';
+	echo ats_render_chat( array() );
+	echo '</details>';
 }
 
 
