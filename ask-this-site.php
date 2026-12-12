@@ -117,6 +117,7 @@ function ats_render_settings_page() {
 					<td>
 						<input type="number" id="ats_monthly_cap" name="ats_settings[monthly_cap]" value="<?php echo esc_attr( $settings['monthly_cap'] ); ?>" min="0" step="0.01" class="small-text">
 						<p class="description">Once this is reached, the chat stops calling Claude until next month. 0 turns AI answers off.</p>
+						<p>Spent this month: $<?php echo esc_html( number_format( ats_month_spend(), 4 ) ); ?></p>
 					</td>
 				</tr>
 			</table>
@@ -313,6 +314,8 @@ function ats_ask_claude( $question, $matches ) {
 		return $failed;
 	}
 
+	ats_record_spend( $data['usage'] ?? array(), $model );
+
 	// A refusal still comes back as a success, so check it before reading the text.
 	if ( 'refusal' === ( $data['stop_reason'] ?? '' ) ) {
 		return "I can't help with that question.";
@@ -326,6 +329,33 @@ function ats_ask_claude( $question, $matches ) {
 	}
 	return '' === trim( $answer ) ? $failed : trim( $answer );
 }
+
+// Claude spend this month, in dollars. Each month gets its own option.
+function ats_spend_key() {
+	return 'ats_spend_' . wp_date( 'Y-m' );
+}
+
+function ats_month_spend() {
+	return (float) get_option( ats_spend_key(), 0 );
+}
+
+// Adds the cost of one API reply to this month's total.
+function ats_record_spend( $usage, $model ) {
+	$models = ats_models();
+	$total  = 0;
+	// With a fallback, each attempt is listed in iterations. The top-level counts only cover the last one.
+	$attempts = ! empty( $usage['iterations'] ) ? $usage['iterations'] : array( $usage );
+
+	foreach ( $attempts as $attempt ) {
+		$id = $attempt['model'] ?? $model;
+		// A fallback model that isn't in the list is priced a bit high, so the cap stays safe.
+		$price  = $models[ $id ] ?? array( 'input' => 5.00, 'output' => 25.00 );
+		$total += ( ( $attempt['input_tokens'] ?? 0 ) * $price['input'] + ( $attempt['output_tokens'] ?? 0 ) * $price['output'] ) / 1000000;
+	}
+
+	update_option( ats_spend_key(), ats_month_spend() + $total, false );
+}
+
 
 function ats_handle_question( WP_REST_Request $request ) {
 	if ( ats_rate_limited() ) {
@@ -344,6 +374,8 @@ function ats_handle_question( WP_REST_Request $request ) {
 		$answer = "I couldn't find anything about that on this site."; // No call, no cost.
 	} elseif ( '' === ats_api_key() ) {
 		$answer = 'Matching pages found: ' . count( $matches ); // Demo mode comes later.
+	} elseif ( ats_month_spend() >= (float) ats_get_settings()['monthly_cap'] ) {
+		$answer = 'AI answers are paused for now. These pages may help.'; // Cap reached, so no call.	
 	} else {
 		$answer = ats_ask_claude( $question, $matches );
 		if ( is_wp_error( $answer ) ) {
