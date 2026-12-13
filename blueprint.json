@@ -1,0 +1,54 @@
+{
+	"$schema": "https://playground.wordpress.net/blueprint-schema.json",
+	"meta": {
+		"title": "Ask This Site demo",
+		"author": "aaronwsmith12",
+		"description": "A made-up bike shop with the Ask This Site chat, in demo mode."
+	},
+	"landingPage": "/",
+	"login": true,
+	"steps": [
+		{
+			"step": "installTheme",
+			"themeData": {
+				"resource": "wordpress.org/themes",
+				"slug": "twentytwentyfour"
+			},
+			"options": {
+				"activate": true
+			}
+		},
+		{
+			"step": "installPlugin",
+			"pluginData": {
+				"resource": "git:directory",
+				"url": "https://github.com/aaronwsmith12/ai-integration",
+				"ref": "main",
+				"refType": "branch"
+			},
+			"options": {
+				"activate": true,
+				"targetFolderName": "ask-this-site"
+			}
+		},
+		{
+			"step": "setSiteOptions",
+			"options": {
+				"blogname": "Cedar Ridge Bikes",
+				"blogdescription": "A made-up shop for trying the Ask This Site plugin",
+				"permalink_structure": "/%postname%/",
+				"ats_settings": {
+					"api_key": "",
+					"model": "claude-opus-5-5",
+					"monthly_cap": 5,
+					"bubble": 1,
+					"allowed_domains": ""
+				}
+			}
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; foreach ( array( 1, 2, 3 ) as $id ) { wp_delete_post( $id, true ); } $ids['services'] = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => 'services', 'post_title' => 'Services and prices', 'post_content' => '<!-- wp:paragraph --><p>A basic tune-up costs $65 and covers brakes, gears, tire pressure and a safety check. A full overhaul costs $160 and includes cleaning the drivetrain and truing both wheels.</p><!-- /wp:paragraph -->\n\n<!-- wp:paragraph --><p>Flat tire repair is $15 plus the tube. Brake adjustment is $20. Chain replacement is $25 plus the chain. E-bike diagnostics cost $45.</p><!-- /wp:paragraph -->' ) ); $ids['hours'] = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => 'hours', 'post_title' => 'Hours and location', 'post_content' => '<!-- wp:paragraph --><p>We are open Tuesday to Friday from 10 AM to 6 PM, and Saturday from 9 AM to 4 PM. We are closed Sunday and Monday.</p><!-- /wp:paragraph -->\n\n<!-- wp:paragraph --><p>The shop is at 100 Example Street, next to the river trail. Parking is free behind the building. Call 555-0142.</p><!-- /wp:paragraph -->' ) ); $ids['appointments'] = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => 'appointments', 'post_title' => 'Appointments and turnaround', 'post_content' => '<!-- wp:paragraph --><p>You do not need an appointment to drop off a bike. Most repairs are ready in two business days, and flat tires are usually fixed while you wait.</p><!-- /wp:paragraph -->\n\n<!-- wp:paragraph --><p>During spring, a full overhaul can take up to a week.</p><!-- /wp:paragraph -->' ) ); $ids['warranty'] = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => 'warranty', 'post_title' => 'Warranty and returns', 'post_content' => '<!-- wp:paragraph --><p>Our repair work has a 30 day warranty. If something we fixed comes loose, bring it back and we fix it for free.</p><!-- /wp:paragraph -->\n\n<!-- wp:paragraph --><p>Unused parts can be returned within 14 days with a receipt.</p><!-- /wp:paragraph -->' ) ); update_option( 'show_on_front', 'page' ); update_option( 'page_on_front', $ids['services'] );"
+		}
+	]
+}
