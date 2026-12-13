@@ -155,6 +155,14 @@ function ats_render_settings_page() {
 						<p class="description">Other websites that may use this chat, one per line. This site is always allowed.</p>
 					</td>
 				</tr>
+				<tr>
+					<th scope="row"><label for="ats_embed">Embed code</label></th>
+					<td>
+						<?php $embed = '<script src="' . esc_url( plugin_dir_url( __FILE__ ) . 'assets/embed.js' ) . '" data-url="' . esc_url( rest_url( 'ask-this-site/v1/ask' ) ) . '" defer></script>'; ?>
+						<textarea id="ats_embed" rows="3" class="large-text code" readonly><?php echo esc_textarea( $embed ); ?></textarea>
+						<p class="description">For a site that isn't WordPress. Paste this into its pages, and add its domain above.</p>
+					</td>
+				</tr>
 			</table>
 			<?php submit_button(); ?>
 		</form>
