@@ -138,8 +138,8 @@ function ats_render_settings_page() {
 					<th scope="row"><label for="ats_monthly_cap">Monthly spending cap (USD)</label></th>
 					<td>
 						<input type="number" id="ats_monthly_cap" name="ats_settings[monthly_cap]" value="<?php echo esc_attr( $settings['monthly_cap'] ); ?>" min="0" step="0.01" class="small-text">
-						<p class="description">Once this is reached, the chat stops calling Claude until next month. 0 turns AI answers off.</p>
-						<p>Spent this month: $<?php echo esc_html( number_format( ats_month_spend(), 4 ) ); ?></p>
+						<p class="description">The chat stops calling Claude when the next answer might go over this. Opus needs about $0.15 left to answer, Haiku less than a cent. 0 turns AI answers off.</p>
+						<p>Spent this month: $<?php echo esc_html( number_format( max( 0, ats_month_spend() ), 4 ) ); ?></p>
 					</td>
 				</tr>
 				<tr>
@@ -280,23 +280,45 @@ function ats_origin_allowed() {
 		array( ats_host( home_url() ), ats_host( site_url() ) ),
 		explode( "\n", ats_get_settings()['allowed_domains'] )
 	);
+	$allowed = array_filter( $allowed ); // An empty setting leaves a blank entry, which would match an Origin with no host.
 	if ( in_array( ats_host( $origin ), $allowed, true ) ) {
 		return true;
 	}
 	return new WP_Error( 'ats_origin', 'This website is not allowed to use this chat.', array( 'status' => 403 ) );
 }
 
-// Up to 10 questions per visitor in 10 minutes. The IP is hashed, so no raw IPs are stored.
+// Up to 10 questions per visitor in 10 minutes, and 60 a minute for the whole site.
 function ats_rate_limited() {
-	$ip    = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
-	$key   = 'ats_rl_' . md5( $ip );
+	$key   = 'ats_rl_' . md5( ats_visitor_address() );
 	$count = (int) get_transient( $key );
 
 	if ( $count >= 10 ) {
 		return true;
 	}
 	set_transient( $key, $count + 1, 10 * MINUTE_IN_SECONDS );
+
+	// The site limit slows down someone who uses many addresses.
+	$site_key   = 'ats_rl_site_' . floor( time() / MINUTE_IN_SECONDS );
+	$site_count = (int) get_transient( $site_key );
+
+	if ( $site_count >= (int) apply_filters( 'ats_site_limit_per_minute', 60 ) ) {
+		return true;
+	}
+	set_transient( $site_key, $site_count + 1, 2 * MINUTE_IN_SECONDS );
 	return false;
+}
+
+// The visitor's IP, which is only stored hashed. One IPv6 connection gets a huge block of addresses,
+// so only the first half (the network part) counts.
+function ats_visitor_address() {
+	$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	$packed = filter_var( $ip, FILTER_VALIDATE_IP ) ? inet_pton( $ip ) : '';
+
+	// 16 bytes means IPv6. An address starting with ::ffff: is an IPv4 one in disguise, so keep it whole.
+	if ( 16 === strlen( $packed ) && 0 !== strpos( $packed, str_repeat( "\0", 10 ) . "\xff\xff" ) ) {
+		return bin2hex( substr( $packed, 0, 8 ) );
+	}
+	return $ip;
 }
 
 // Finds up to 4 published posts and pages that share words with the question.
@@ -306,13 +328,19 @@ function ats_search_content( $question ) {
 	$words = preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( $question ), -1, PREG_SPLIT_NO_EMPTY );
 	$score = array(); // Post ID => how many of the words it matched.
 
-	foreach ( array_unique( $words ) as $word ) {
+	$terms = array();
+	foreach ( $words as $word ) {
 		if ( mb_strlen( $word ) < 3 || in_array( $word, $skip, true ) ) {
 			continue;
 		}
-		if ( mb_strlen( $word ) > 3 ) {
-			$word = rtrim( $word, 's' ); // So "sundays" also finds "Sunday".
+		if ( mb_strlen( $word ) > 3 && 's' === substr( $word, -1 ) ) {
+			$word = substr( $word, 0, -1 ); // So "sundays" also finds "Sunday".
 		}
+		$terms[] = $word;
+	}
+
+	// Each word is its own search, so stop at 8.
+	foreach ( array_slice( array_unique( $terms ), 0, 8 ) as $word ) {
 		$ids = get_posts(
 			array(
 				'post_type'    => array( 'post', 'page' ),
@@ -321,6 +349,8 @@ function ats_search_content( $question ) {
 				's'            => $word,
 				'numberposts'  => 20,
 				'fields'       => 'ids',
+				// get_posts() skips these filters by default. Membership and language plugins use them to hide posts.
+				'suppress_filters' => false,
 			)
 		);
 		foreach ( $ids as $id ) {
@@ -331,6 +361,10 @@ function ats_search_content( $question ) {
 
 	$results = array();
 	foreach ( array_keys( $score ) as $id ) {
+		// Lets a site keep a post out of the chat: add_filter( 'ats_include_post', ... ) and return false.
+		if ( ! apply_filters( 'ats_include_post', true, $id ) ) {
+			continue;
+		}
 		$text = wp_strip_all_tags( strip_shortcodes( get_post_field( 'post_content', $id ) ) );
 		if ( '' === trim( $text ) ) {
 			continue; // Skips pages like the chat page, which is only a shortcode.
@@ -378,12 +412,20 @@ function ats_ask_claude( $question, $matches ) {
 		$body['fallbacks']         = 'default';
 	}
 
+	// Set aside the most this could cost before calling. If that doesn't fit under the cap, don't call.
+	$json     = wp_json_encode( $body );
+	$key      = ats_spend_key(); // Saved now, in case the month changes during the call.
+	$reserved = ats_max_cost( $json, $body['max_tokens'], $model );
+	if ( ! ats_reserve_spend( $key, $reserved, (float) $settings['monthly_cap'] ) ) {
+		return new WP_Error( 'ats_cap', 'Monthly cap reached.' );
+	}
+
 	$response = wp_remote_post(
 		'https://api.anthropic.com/v1/messages',
 		array(
 			'timeout' => 60, // WordPress gives up after 5 seconds otherwise.
 			'headers' => $headers,
-			'body'    => wp_json_encode( $body ),
+			'body'    => $json,
 		)
 	);
 
@@ -392,16 +434,26 @@ function ats_ask_claude( $question, $matches ) {
 
 	if ( is_wp_error( $response ) ) {
 		error_log( 'Ask This Site: ' . $response->get_error_message() );
+		// A call that timed out may still be billed, so keep its money set aside. Other failures never reached Claude.
+		if ( false === stripos( $response->get_error_message(), 'timed out' ) ) {
+			ats_add_spend( $key, -$reserved );
+		}
 		return $failed;
 	}
 	$code = wp_remote_retrieve_response_code( $response );
 	$data = json_decode( wp_remote_retrieve_body( $response ), true );
 	if ( 200 !== $code || ! is_array( $data ) ) {
+		if ( 200 !== $code ) {
+			ats_add_spend( $key, -$reserved ); // Errors aren't billed.
+		}
 		error_log( 'Ask This Site: API error ' . $code . ' ' . ( $data['error']['message'] ?? '' ) );
 		return $failed;
 	}
 
-	ats_record_spend( $data['usage'] ?? array(), $model );
+	// Swap the amount set aside for the real cost.
+	if ( ! empty( $data['usage'] ) ) {
+		ats_add_spend( $key, ats_usage_cost( $data['usage'], $model ) - $reserved );
+	}
 
 	// A refusal still comes back as a success, so check it before reading the text.
 	if ( 'refusal' === ( $data['stop_reason'] ?? '' ) ) {
@@ -409,7 +461,7 @@ function ats_ask_claude( $question, $matches ) {
 	}
 
 	$answer = '';
-	foreach ( $data['content'] as $block ) {
+	foreach ( $data['content'] ?? array() as $block ) {
 		if ( 'text' === $block['type'] ) {
 			$answer .= $block['text'];
 		}
@@ -422,25 +474,64 @@ function ats_spend_key() {
 	return 'ats_spend_' . wp_date( 'Y-m' );
 }
 
+// Read straight from the database. Other requests change this total, so a cached copy could be old.
 function ats_month_spend() {
-	return (float) get_option( ats_spend_key(), 0 );
+	global $wpdb;
+	return (float) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", ats_spend_key() ) );
 }
 
-// Adds the cost of one API reply to this month's total.
-function ats_record_spend( $usage, $model ) {
-	$models = ats_models();
-	$total  = 0;
+// Dollars per million tokens. A model that isn't in the list is priced a bit high, so the cap stays safe.
+function ats_price( $model ) {
+	return ats_models()[ $model ] ?? array( 'input' => 5.00, 'output' => 25.00 );
+}
+
+// The most one call should cost. Text is about 4 bytes per token, so 2 leaves plenty of room.
+function ats_max_cost( $json, $max_tokens, $model ) {
+	$price = ats_price( $model );
+	$input = strlen( $json ) / 2;
+	$cost  = $input * $price['input'] + $max_tokens * $price['output'];
+
+	// Opus can hand a declined question to another model, which reads it again and may cost more.
+	if ( 'claude-opus-5-5' === $model ) {
+		$backup = ats_price( '' );
+		$cost   = $input * ( $price['input'] + $backup['input'] ) + $max_tokens * $backup['output'];
+	}
+	return $cost / 1000000;
+}
+
+// Adds $amount to the month's total, but only if it stays within the cap. Returns false if it doesn't fit.
+// The check and the add are one database query, so questions asked at the same time can't all slip past the cap.
+function ats_reserve_spend( $key, $amount, $cap ) {
+	global $wpdb;
+	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'off')", $key ) );
+	return (bool) $wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = option_value + %f WHERE option_name = %s AND option_value + %f <= %f",
+			$amount,
+			$key,
+			$amount,
+			$cap
+		)
+	);
+}
+
+// Changes the total by $amount, which can be negative.
+function ats_add_spend( $key, $amount ) {
+	global $wpdb;
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + %f WHERE option_name = %s", $amount, $key ) );
+}
+
+// The cost of one API reply, in dollars.
+function ats_usage_cost( $usage, $model ) {
+	$total = 0;
 	// With a fallback, each attempt is listed in iterations. The top-level counts only cover the last one.
 	$attempts = ! empty( $usage['iterations'] ) ? $usage['iterations'] : array( $usage );
 
 	foreach ( $attempts as $attempt ) {
-		$id = $attempt['model'] ?? $model;
-		// A fallback model that isn't in the list is priced a bit high, so the cap stays safe.
-		$price  = $models[ $id ] ?? array( 'input' => 5.00, 'output' => 25.00 );
+		$price  = ats_price( $attempt['model'] ?? $model );
 		$total += ( ( $attempt['input_tokens'] ?? 0 ) * $price['input'] + ( $attempt['output_tokens'] ?? 0 ) * $price['output'] ) / 1000000;
 	}
-
-	update_option( ats_spend_key(), ats_month_spend() + $total, false );
+	return $total;
 }
 
 
@@ -451,7 +542,7 @@ function ats_handle_question( WP_REST_Request $request ) {
 
 	$question = $request->get_param( 'question' );
 
-		$matches = ats_search_content( $question );
+	$matches = ats_search_content( $question );
 	$sources = array();
 	foreach ( $matches as $match ) {
 		$sources[] = array( 'title' => $match['title'], 'url' => $match['url'] );
@@ -462,11 +553,11 @@ function ats_handle_question( WP_REST_Request $request ) {
 	} elseif ( '' === ats_api_key() ) {
 		// Demo mode: a labeled sample built from the best match, with no API call.
 		$answer = 'Demo answer (no AI yet). From "' . $matches[0]['title'] . '": ' . wp_trim_words( $matches[0]['text'], 30, '…' );
-	} elseif ( ats_month_spend() >= (float) ats_get_settings()['monthly_cap'] ) {
-		$answer = 'AI answers are paused for now. These pages may help.'; // Cap reached, so no call.	
 	} else {
 		$answer = ats_ask_claude( $question, $matches );
-		if ( is_wp_error( $answer ) ) {
+		if ( is_wp_error( $answer ) && 'ats_cap' === $answer->get_error_code() ) {
+			$answer = 'AI answers are paused for now. These pages may help.'; // Cap reached, so no call was made.
+		} elseif ( is_wp_error( $answer ) ) {
 			return $answer;
 		}
 	}
